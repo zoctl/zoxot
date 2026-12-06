@@ -19,7 +19,7 @@ On Linux the service stops when you log out unless lingering is on: `sudo loginc
 To download by hand, every release has the archives, `install.sh`, `SHA256SUMS.txt` and `SHA256SUMS.txt.sig`. With the archive, `install.sh` and both sums files in one folder:
 
 ```sh
-file=zoxot-1.4.3-linux-amd64.tar.gz   # the one you downloaded
+file=$(ls zoxot-*.tar.gz)   # the one you downloaded
 echo "zoxot namespaces=\"zoxot-release\" $(sed -n "s/^release_key='\(.*\)'$/\1/p" install.sh)" > allowed_signers
 ssh-keygen -Y verify -f allowed_signers -I zoxot -n zoxot-release -s SHA256SUMS.txt.sig < SHA256SUMS.txt
 grep " $file\$" SHA256SUMS.txt | shasum -a 256 -c
