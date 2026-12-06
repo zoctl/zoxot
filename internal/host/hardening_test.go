@@ -160,7 +160,7 @@ func TestUpdateChecksOneAtATime(t *testing.T) {
 	}))
 	defer srv.Close()
 	defer close(release)
-	u := &Updater{Base: srv.URL, Current: "1.0.20"}
+	u := &Updater{Releases: srv.URL, Current: "1.0.20"}
 	first := make(chan string)
 	go func() { first <- u.Available(context.Background(), false) }()
 	<-entered

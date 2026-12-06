@@ -25,9 +25,12 @@ import (
 	"zoxobit.com/zoxot/internal/sshsig"
 )
 
-// DefaultUpdateBase is where releases come from, the same place install.sh
-// downloads them.
-const DefaultUpdateBase = "https://zoxo.app/zoxot/download"
+// DefaultReleases is where releases come from, the same place install.sh
+// downloads them: GitHub's releases, each tagged v<version>. The newest
+// one's VERSION.txt is at latest/download/, and every file is under
+// download/v<version>/, so one update reads one release even if a newer
+// one comes out while it runs.
+const DefaultReleases = "https://github.com/zoctl/zoxot/releases"
 
 // ReleaseKeys sign every release: make dist signs SHA256SUMS.txt with one
 // (`ssh-keygen -Y sign -n zoxot-release`, SHA256SUMS.txt.sig), and an
@@ -48,8 +51,9 @@ const releaseNamespace = "zoxot-release"
 // again from the new file; sessions are processes of their own and keep
 // running.
 type Updater struct {
-	Base    string
-	Current string
+	// Releases is laid out like DefaultReleases, the default.
+	Releases string
+	Current  string
 	// Exe is the running binary's real path, which the new one replaces.
 	Exe    string
 	Client *http.Client
@@ -149,18 +153,18 @@ func (u *Updater) Install(ctx context.Context) (string, error) {
 	file := "zoxot-" + version + "-" + name + ".tar.gz"
 	// The archive's name, version and all, is in the signed sums, so an
 	// older signed release can't pass for a newer one.
-	sums, err := u.get(ctx, "SHA256SUMS.txt", 1<<20)
+	sums, err := u.get(ctx, version, "SHA256SUMS.txt", 1<<20)
 	if err != nil {
 		return "", err
 	}
-	sig, err := u.get(ctx, "SHA256SUMS.txt.sig", 64<<10)
+	sig, err := u.get(ctx, version, "SHA256SUMS.txt.sig", 64<<10)
 	if err != nil {
 		return "", fmt.Errorf("the release isn't signed (%w); nothing was installed", err)
 	}
 	if err := u.verify(sums, sig); err != nil {
 		return "", fmt.Errorf("SHA256SUMS.txt's signature: %w; nothing was installed", err)
 	}
-	archive, err := u.get(ctx, file, 64<<20)
+	archive, err := u.get(ctx, version, file, 64<<20)
 	if err != nil {
 		return "", err
 	}
@@ -242,15 +246,17 @@ func (u *Updater) client() *http.Client {
 	return &http.Client{Timeout: 2 * time.Minute}
 }
 
-func (u *Updater) base() string {
-	if u.Base != "" {
-		return strings.TrimRight(u.Base, "/")
+// get downloads one file of release version, or of the newest with "".
+func (u *Updater) get(ctx context.Context, version, name string, limit int64) ([]byte, error) {
+	base := DefaultReleases
+	if u.Releases != "" {
+		base = strings.TrimRight(u.Releases, "/")
 	}
-	return DefaultUpdateBase
-}
-
-func (u *Updater) get(ctx context.Context, name string, limit int64) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.base()+"/"+name, nil)
+	dir := "/latest/download/"
+	if version != "" {
+		dir = "/download/v" + version + "/"
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+dir+name, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -274,7 +280,7 @@ func (u *Updater) get(ctx context.Context, name string, limit int64) ([]byte, er
 
 // fetchVersion reads VERSION.txt: "1.0.14 <commit>".
 func (u *Updater) fetchVersion(ctx context.Context) (string, error) {
-	b, err := u.get(ctx, "VERSION.txt", 4<<10)
+	b, err := u.get(ctx, "", "VERSION.txt", 4<<10)
 	if err != nil {
 		return "", err
 	}

@@ -31,7 +31,7 @@ TESTENV := $(if $(strip $(EXTRA)),ZOXOT_EXTRA=1)
 DIST := linux/amd64 linux/arm64 linux/arm linux/riscv64 darwin/amd64 darwin/arm64
 
 .DEFAULT_GOAL := help
-.PHONY: help all build overlay install test check dist demo clean
+.PHONY: help all build overlay install test check dist release demo clean
 
 help:
 	@printf '%s\n' \
@@ -40,6 +40,7 @@ help:
 		'  test         gofmt, vet, the installer'"'"'s syntax and the Go tests' \
 		'  check        test' \
 		'  dist         release archives, install.sh, SHA256SUMS.txt and its signature in dist/' \
+		'  release      dist, then tag main vVERSION and publish it as a GitHub release' \
 		'  demo         a throwaway server with sample sessions on PORT' \
 		'  clean        remove bin/, build/ and dist/'
 
@@ -75,7 +76,7 @@ TAR_ROOT := $(shell tar --version 2>/dev/null | grep -q 'GNU tar' && echo '--own
 
 # dist cross-builds each of DIST into dist/zoxot-VERSION-OS-ARCH.tar.gz
 # (macOS is "macos"), with scripts/install.sh, VERSION.txt and SHA256SUMS.txt:
-# what zoxo.app/zoxot/download/ serves.
+# a GitHub release's files.
 dist:
 	@[ -n '$(RELEASE_KEY)' ] || { echo 'dist signs the release: set RELEASE_KEY (in local.mk) to the release key'"'"'s file'; exit 1; }
 	@[ -n '$(ALLOW_DIRTY)' ] || [ -z "$$(git status --porcelain)" ] || { echo 'commit first: the tree is dirty (ALLOW_DIRTY=1 to override)'; exit 1; }
@@ -95,6 +96,18 @@ dist:
 	@printf 'zoxot namespaces="zoxot-release" %s\n' "$$(sed -n "s/^release_key='\(.*\)'$$/\1/p" scripts/install.sh)" > bin/allowed_signers
 	ssh-keygen -Y verify -f bin/allowed_signers -I zoxot -n zoxot-release -s dist/SHA256SUMS.txt.sig < dist/SHA256SUMS.txt
 	@echo '$(VERSION) $(COMMIT)' > dist/VERSION.txt
+
+# release tags main as vVERSION and publishes dist/ as that GitHub release
+# of GH_REPO (gh signed in with write access). main has to be there first.
+# It never replaces a release: a fix is a new commit, so a new version.
+GH_REPO ?= zoctl/zoxot
+release: dist
+	@case '$(VERSION)' in *-dirty) echo 'release: not from a dirty tree' >&2; exit 1;; esac
+	@[ "$$(git ls-remote https://github.com/$(GH_REPO).git refs/heads/main | cut -f1)" = "$$(git rev-parse HEAD)" ] || \
+		{ echo 'release: push main to github.com/$(GH_REPO) first' >&2; exit 1; }
+	git tag -a 'v$(VERSION)' -m 'zoxot $(VERSION)'
+	git push https://github.com/$(GH_REPO).git 'v$(VERSION)'
+	gh release create 'v$(VERSION)' dist/* -R '$(GH_REPO)' --verify-tag --title 'zoxot $(VERSION)' --generate-notes
 
 # A throwaway server with a few sessions on 127.0.0.1:$(PORT), state in
 # build/demo.

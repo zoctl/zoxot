@@ -2,9 +2,9 @@
 # Installs or upgrades zoxot, the server the Zoxot app talks to, on macOS
 # or Linux (and Linux under WSL on Windows):
 #
-#   curl -fsSL https://zoxo.app/zoxot/install.sh | sh
+#   curl -fsSL https://github.com/zoctl/zoxot/releases/latest/download/install.sh | sh
 #
-# It downloads the version zoxo.app offers, checks it against
+# It downloads the newest release on GitHub, checks it against
 # SHA256SUMS.txt and that file's signature (ssh-keygen -Y verify, with the
 # release key below), puts zoxot in ~/.local/bin (BINDIR to change it) without
 # sudo, and runs it at login with `zoxot service install` (a LaunchAgent on
@@ -12,11 +12,13 @@
 # Your sessions, paired devices and certificate stay as they were.
 #
 # All the work is in main, called on the last line, so a download cut
-# short runs nothing. ZOXOT_BASE downloads from somewhere else.
+# short runs nothing. ZOXOT_RELEASES downloads from somewhere else laid
+# out the same way: VERSION.txt of the newest at latest/download/, every
+# file of version V under download/vV/.
 
 set -eu
 
-base=${ZOXOT_BASE:-https://zoxo.app/zoxot/download}
+releases=${ZOXOT_RELEASES:-https://github.com/zoctl/zoxot/releases}
 # The key every release's SHA256SUMS.txt is signed with, the same one
 # zoxot checks before updating itself (ReleaseKeys in internal/host).
 release_key='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE4aWL/XQENsi7fDIoZSvMXAlkUiAH4qzUAY6eE9L/RK zoxot release'
@@ -68,11 +70,14 @@ main() {
 	trap 'rm -rf "$tmp"; [ -z "$new" ] || rm -f "$new"' EXIT
 	trap 'exit 130' INT TERM
 
-	version=$(curl -fsSL "$base/VERSION.txt" | cut -d' ' -f1) || true
+	version=$(curl -fsSL "$releases/latest/download/VERSION.txt" | cut -d' ' -f1) || true
 	case $version in
 	[0-9]*.[0-9]*.[0-9]*) ;;
-	*) die "couldn't read the current version from $base/VERSION.txt" ;;
+	*) die "couldn't read the current version from $releases/latest/download/VERSION.txt" ;;
 	esac
+	# Everything else from that one release, even if a newer one comes out
+	# in the meantime.
+	base=$releases/download/v$version
 
 	file=zoxot-$version-$os-$arch.tar.gz
 	say "Downloading zoxot $version for $os/$arch..."

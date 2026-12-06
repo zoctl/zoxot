@@ -146,10 +146,11 @@ func sessions(gtach bool) (*host.Sessions, error) {
 	return host.NewSessions(host.DefaultSocketDir(), g, exe, ""), nil
 }
 
-// updater installs releases over this binary. ZOXOT_UPDATE_BASE checks
-// somewhere other than zoxo.app, and "off" stops the checks.
+// updater installs releases over this binary. ZOXOT_RELEASES checks
+// somewhere other than GitHub (laid out the same way), and "off" stops the
+// checks.
 func updater() *host.Updater {
-	base := os.Getenv("ZOXOT_UPDATE_BASE")
+	base := os.Getenv("ZOXOT_RELEASES")
 	if base == "off" {
 		return nil
 	}
@@ -160,7 +161,7 @@ func updater() *host.Updater {
 	if err != nil {
 		exe = ""
 	}
-	return &host.Updater{Base: base, Current: version, Exe: exe}
+	return &host.Updater{Releases: base, Current: version, Exe: exe}
 }
 
 func serve(args []string) error {

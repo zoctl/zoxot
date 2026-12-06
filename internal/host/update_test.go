@@ -55,8 +55,16 @@ func site(files map[string][]byte, hits *int) *httptest.Server {
 		if hits != nil {
 			*hits++
 		}
-		b, ok := files[strings.TrimPrefix(r.URL.Path, "/")]
+		// Laid out like GitHub's releases: VERSION.txt of the newest at
+		// latest/download/, the rest only under its tag.
+		v, _, _ := strings.Cut(string(files["VERSION.txt"]), " ")
+		name, ok := strings.CutPrefix(r.URL.Path, "/download/v"+v+"/")
 		if !ok {
+			name, ok = strings.CutPrefix(r.URL.Path, "/latest/download/")
+			ok = ok && name == "VERSION.txt"
+		}
+		b, found := files[name]
+		if !ok || !found {
 			http.NotFound(w, r)
 			return
 		}
@@ -72,7 +80,7 @@ func TestUpdateReplacesTheBinary(t *testing.T) {
 	if err := os.WriteFile(exe, []byte("old zoxot"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	u := &Updater{Base: srv.URL, Current: "1.0.14", Exe: exe, Keys: testKeys}
+	u := &Updater{Releases: srv.URL, Current: "1.0.14", Exe: exe, Keys: testKeys}
 	if got := u.Available(context.Background(), false); got != "1.0.20" {
 		t.Fatalf("available %q", got)
 	}
@@ -103,7 +111,7 @@ func TestUpdateRefusesABadChecksum(t *testing.T) {
 	defer srv.Close()
 	exe := filepath.Join(t.TempDir(), "zoxot")
 	_ = os.WriteFile(exe, []byte("old zoxot"), 0o755)
-	u := &Updater{Base: srv.URL, Current: "1.0.14", Exe: exe, Keys: testKeys}
+	u := &Updater{Releases: srv.URL, Current: "1.0.14", Exe: exe, Keys: testKeys}
 	if _, err := u.Install(context.Background()); err == nil || !strings.Contains(err.Error(), "SHA256SUMS") {
 		t.Fatalf("err %v", err)
 	}
@@ -133,7 +141,7 @@ func TestUpdateRefusesUnsignedSums(t *testing.T) {
 		srv := site(files, nil)
 		exe := filepath.Join(t.TempDir(), "zoxot")
 		_ = os.WriteFile(exe, []byte("old zoxot"), 0o755)
-		u := &Updater{Base: srv.URL, Current: "1.0.14", Exe: exe, Keys: testKeys}
+		u := &Updater{Releases: srv.URL, Current: "1.0.14", Exe: exe, Keys: testKeys}
 		if _, err := u.Install(context.Background()); err == nil || !strings.Contains(err.Error(), "nothing was installed") {
 			t.Errorf("%s: err %v", name, err)
 		}
@@ -148,7 +156,7 @@ func TestUpdateRefusesUnsignedSums(t *testing.T) {
 	defer srv.Close()
 	exe := filepath.Join(t.TempDir(), "zoxot")
 	_ = os.WriteFile(exe, []byte("old zoxot"), 0o755)
-	u := &Updater{Base: srv.URL, Current: "1.0.14", Exe: exe}
+	u := &Updater{Releases: srv.URL, Current: "1.0.14", Exe: exe}
 	if _, err := u.Install(context.Background()); err == nil || !strings.Contains(err.Error(), "isn't trusted") {
 		t.Errorf("release keys: err %v", err)
 	}
@@ -178,14 +186,14 @@ func TestUpdateOffersOnlyNewerReleases(t *testing.T) {
 	srv := site(release(t, "1.0.14", nil), &hits)
 	defer srv.Close()
 	for _, cur := range []string{"1.0.14", "1.0.15", "1.0.13-dirty", "dev"} {
-		u := &Updater{Base: srv.URL, Current: cur}
+		u := &Updater{Releases: srv.URL, Current: cur}
 		if got := u.Available(context.Background(), false); got != "" {
 			t.Errorf("%s: offered %q", cur, got)
 		}
 	}
 	// Asked once, then remembered.
 	hits = 0
-	u := &Updater{Base: srv.URL, Current: "1.0.13"}
+	u := &Updater{Releases: srv.URL, Current: "1.0.13"}
 	for range 3 {
 		if got := u.Available(context.Background(), false); got != "1.0.14" {
 			t.Errorf("offered %q", got)
@@ -207,7 +215,7 @@ func TestUpdateSeesALaterRelease(t *testing.T) {
 	files := release(t, "1.0.17", nil)
 	srv := site(files, &hits)
 	defer srv.Close()
-	u := &Updater{Base: srv.URL, Current: "1.0.17"}
+	u := &Updater{Releases: srv.URL, Current: "1.0.17"}
 	ctx := context.Background()
 	if got := u.Available(ctx, false); got != "" || hits != 1 {
 		t.Fatalf("offered %q after %d checks", got, hits)
@@ -239,7 +247,7 @@ func TestUpdateSeesALaterRelease(t *testing.T) {
 func TestUpdateCheckOutlivesTheRequest(t *testing.T) {
 	srv := site(release(t, "1.0.30", nil), nil)
 	defer srv.Close()
-	u := &Updater{Base: srv.URL, Current: "1.0.29"}
+	u := &Updater{Releases: srv.URL, Current: "1.0.29"}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	u.Available(ctx, false)
@@ -268,7 +276,7 @@ func TestUpdateEndpointRestarts(t *testing.T) {
 	exe := filepath.Join(t.TempDir(), "zoxot")
 	_ = os.WriteFile(exe, []byte("old zoxot"), 0o755)
 	restarted := make(chan struct{})
-	h.server.Updater = &Updater{Base: srv.URL, Current: "1.0.14", Exe: exe, Keys: testKeys, Restart: func() error { close(restarted); return nil }}
+	h.server.Updater = &Updater{Releases: srv.URL, Current: "1.0.14", Exe: exe, Keys: testKeys, Restart: func() error { close(restarted); return nil }}
 	var info struct{ Update string }
 	h.do("GET", "/v1/info", nil, &info)
 	if info.Update != "1.0.20" {
