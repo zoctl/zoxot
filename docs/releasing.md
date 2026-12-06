@@ -1,6 +1,6 @@
 # Releasing
 
-Versions are `1.3.<commits on main>`, so every commit has a higher one, and releases are tagged `v<version>` on GitHub.
+Versions are `1.4.<commits on main>`, so every commit has a higher one, and releases are tagged `v<version>` on GitHub. (1.3 counted the commits of the repository the server came from, up to 1.3.204.)
 
 ```sh
 make dist      # dist/: the archives, install.sh, VERSION.txt, SHA256SUMS.txt and its signature

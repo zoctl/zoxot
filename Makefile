@@ -1,6 +1,8 @@
-# Releases are 1.3.<commits on main>, so every commit has a higher one. An
-# untracked file counts as dirty: go build compiles every .go file there.
-VERSION ?= 1.3.$(shell git rev-list --count HEAD 2>/dev/null || echo 0)$(shell test -z "$$(git status --porcelain 2>/dev/null)" || echo -dirty)
+# Releases are 1.4.<commits on main>, so every commit has a higher one (1.3
+# counted the commits of the repository the server came from, up to
+# 1.3.204). An untracked file counts as dirty: go build compiles every .go
+# file there.
+VERSION ?= 1.4.$(shell git rev-list --count HEAD 2>/dev/null || echo 0)$(shell test -z "$$(git status --porcelain 2>/dev/null)" || echo -dirty)
 COMMIT  := $(shell git rev-parse --short HEAD 2>/dev/null)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 BINDIR ?= $(HOME)/.local/bin
