@@ -1,0 +1,30 @@
+Make the parser accept tabs
+Why does the release build skip the icons?
+Fix missing icons in release builds
+Review the deploy plan before applying it
+Summarize the logs
+Make the footer links work on small screens
+the parser drops the last line when there's no newline
+Add a --verbose flag that prints every request
+It's slow: profile the importer and fix the hot loop
+café menu prices don't round to 0.05 — fix rounding
+rename the Config struct to Settings everywhere
+write tests for the tokenizer, then make them pass
+The CI job times out after 10 minutes on macOS
+Upgrade Go to 1.26 and fix what breaks
+the login page shows a blank screen on Safari
+explain how the retry logic in the HTTP client works
+Delete the unused helpers in utils.go
+the parser the parser the parser
+Add dark mode to the settings screen
+Port the bash install script to POSIX sh
+why is the docker image 2 GB? make it smaller
+Draft release notes for 1.3 from the commit log
+Find where the session token is refreshed
+make the tests run in parallel
+Translate the README to German (Übersetzung)
+document the API: every endpoint, its body and errors
+the icons look blurry on retina screens
+review this PR and leave comments on anything risky
+set up a nightly backup of the database to S3
+Count lines of Go code per package

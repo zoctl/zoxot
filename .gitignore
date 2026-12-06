@@ -1,0 +1,8 @@
+/bin/
+/build/
+/dist/
+/local.mk
+.DS_Store
+# Agent instructions stay out of the repository.
+AGENTS.md
+CLAUDE.md
