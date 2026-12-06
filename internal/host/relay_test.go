@@ -98,23 +98,23 @@ func TestHistoryDropsAHugeString(t *testing.T) {
 	}
 }
 
-// zoe reports idle once, at the start: a reattach after more than the
+// A program may report idle once, at the start: a reattach after more than the
 // replay's worth of output still starts with it.
 func TestHistoryKeepsTheLastStatus(t *testing.T) {
 	h := newHistory(64, 24, 80)
-	h.write([]byte("\x1b]7501;state=idle:app=zoe\x1b\\"))
+	h.write([]byte("\x1b]7501;state=idle:app=agent\x1b\\"))
 	for range 20 {
 		h.write([]byte("a frame of output\r\n"))
 	}
 	got := replayText(t, h.replay())
-	if !strings.HasPrefix(got, "<24x80>\x1b]7501;state=idle:app=zoe\x1b\\") || !strings.HasSuffix(got, "output\r\n<end>") {
+	if !strings.HasPrefix(got, "<24x80>\x1b]7501;state=idle:app=agent\x1b\\") || !strings.HasSuffix(got, "output\r\n<end>") {
 		t.Fatalf("replay %q", got)
 	}
 }
 
 func TestHistoryRestartedKeepsModesAndSize(t *testing.T) {
 	h := newHistory(1<<10, 24, 80)
-	h.write([]byte("\x1b[?1049h\x1b[?25lzoe"))
+	h.write([]byte("\x1b[?1049h\x1b[?25lagent"))
 	h.resize(41, 49)
 	h.write([]byte("frame"))
 	n := h.restarted()

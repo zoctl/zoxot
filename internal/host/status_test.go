@@ -71,10 +71,10 @@ func TestScannerProgramStatus(t *testing.T) {
 	}
 }
 
-// The bytes Zoe's TUI writes while an approval waits.
-func TestScannerReadsZoeApproval(t *testing.T) {
-	sc := scan("\x1b]7501;state=blocked:app=zoe:kind=permission:msg=QXBwcm92ZSBleGVjOiBybSAtcmYgYnVpbGQ/ICh5IG9uY2UsIGcgYWx3YXlzLCBuKQ==\x1b\\")
-	if sc.Status == nil || sc.Status.App != "zoe" || sc.Status.Kind != "permission" ||
+// The bytes a coding agent's TUI writes while an approval waits.
+func TestScannerReadsAnApproval(t *testing.T) {
+	sc := scan("\x1b]7501;state=blocked:app=agent:kind=permission:msg=QXBwcm92ZSBleGVjOiBybSAtcmYgYnVpbGQ/ICh5IG9uY2UsIGcgYWx3YXlzLCBuKQ==\x1b\\")
+	if sc.Status == nil || sc.Status.App != "agent" || sc.Status.Kind != "permission" ||
 		sc.Status.Message != "Approve exec: rm -rf build? (y once, g always, n)" {
 		t.Fatalf("status %+v", sc.Status)
 	}

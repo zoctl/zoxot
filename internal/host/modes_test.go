@@ -10,7 +10,7 @@ import (
 func TestModesPreamble(t *testing.T) {
 	for _, c := range []struct{ name, in, want string }{
 		{"none", "plain text\r\n\x1b[1;31mred\x1b[0m", ""},
-		// zoe's start, in pieces the way a pty hands them over.
+		// A full-screen program's start, in pieces the way a pty hands them over.
 		{"full screen", "\x1b[?1049h\x1b[?25l\x1b[?1000;1006h\x1b[?2004h\x1b[>1u\x1b[?2027h\x1b[?2026h frame \x1b[?2026l",
 			"\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h\x1b[?2004h\x1b[?2027h\x1b[>1u"},
 		{"quit", "\x1b[?1049h\x1b[?25l\x1b[>1u\x1b[?1000h ... \x1b[<u\x1b[?1000l\x1b[?25h\x1b[?1049l", ""},
@@ -68,21 +68,21 @@ func TestModesPreamble(t *testing.T) {
 		{"inside osc st", "\x1b]2;x\x1b\\\x1b[?25l", "\x1b[?25l"},
 		{"inside dcs", "\x1bP$q[?25l\x1b\\", ""},
 		{"cut short", "\x1b[?10\x1b[?25l", "\x1b[?25l"},
-		// The last program status, which zoe sends only when it changes.
-		{"status", "\x1b]7501;state=idle:app=zoe\x1b\\ frames", "\x1b]7501;state=idle:app=zoe\x1b\\"},
-		{"status bel", "\x1b]7501;state=done:app=zoe\x07", "\x1b]7501;state=done:app=zoe\x1b\\"},
-		{"last status", "\x1b]7501;state=idle:app=zoe\x07 \x1b]7501;state=working:app=zoe\x07", "\x1b]7501;state=working:app=zoe\x1b\\"},
-		{"status cleared", "\x1b]7501;state=idle:app=zoe\x07\x1b]7501;state=clear\x07", ""},
-		{"status after a title", "\x1b]7501;state=idle\x07\x1b]2;zoe\x07", "\x1b]7501;state=idle\x1b\\"},
+		// The last program status, which a program may send only when it changes.
+		{"status", "\x1b]7501;state=idle:app=agent\x1b\\ frames", "\x1b]7501;state=idle:app=agent\x1b\\"},
+		{"status bel", "\x1b]7501;state=done:app=agent\x07", "\x1b]7501;state=done:app=agent\x1b\\"},
+		{"last status", "\x1b]7501;state=idle:app=agent\x07 \x1b]7501;state=working:app=agent\x07", "\x1b]7501;state=working:app=agent\x1b\\"},
+		{"status cleared", "\x1b]7501;state=idle:app=agent\x07\x1b]7501;state=clear\x07", ""},
+		{"status after a title", "\x1b]7501;state=idle\x07\x1b]2;agent\x07", "\x1b]7501;state=idle\x1b\\"},
 		{"status cut by escape", "\x1b]7501;state=idle\x1b[?25l", "\x1b[?25l"},
 		{"status in a dcs", "\x1bP7501;state=idle\x1b\\", ""},
 		{"status too long", "\x1b]7501;state=idle:msg=" + strings.Repeat("QUJD", maxStatus) + "\x07", ""},
 		{"status and modes", "\x1b[?1049h\x1b]7501;state=idle\x07", "\x1b[?1049h\x1b]7501;state=idle\x1b\\"},
 		{"reset drops status", "\x1b]7501;state=idle\x07\x1bc", ""},
 		// Child records and queries leave the root report as it was.
-		{"child record", "\x1b]7501;state=idle:app=zoe\x07\x1b]7501;state=working:id=job1\x07", "\x1b]7501;state=idle:app=zoe\x1b\\"},
-		{"child clear", "\x1b]7501;state=idle:app=zoe\x07\x1b]7501;state=clear:id=job1\x07", "\x1b]7501;state=idle:app=zoe\x1b\\"},
-		{"query", "\x1b]7501;state=idle:app=zoe\x07\x1b]7501;?\x07", "\x1b]7501;state=idle:app=zoe\x1b\\"},
+		{"child record", "\x1b]7501;state=idle:app=agent\x07\x1b]7501;state=working:id=job1\x07", "\x1b]7501;state=idle:app=agent\x1b\\"},
+		{"child clear", "\x1b]7501;state=idle:app=agent\x07\x1b]7501;state=clear:id=job1\x07", "\x1b]7501;state=idle:app=agent\x1b\\"},
+		{"query", "\x1b]7501;state=idle:app=agent\x07\x1b]7501;?\x07", "\x1b]7501;state=idle:app=agent\x1b\\"},
 		{"empty id is the root", "\x1b]7501;state=idle\x07\x1b]7501;state=done:id=\x07", "\x1b]7501;state=done:id=\x1b\\"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
