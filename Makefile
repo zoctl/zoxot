@@ -4,7 +4,9 @@
 # file there.
 VERSION ?= 1.4.$(shell git rev-list --count HEAD 2>/dev/null || echo 0)$(shell test -z "$$(git status --porcelain 2>/dev/null)" || echo -dirty)
 COMMIT  := $(shell git rev-parse --short HEAD 2>/dev/null)
-LDFLAGS := -s -w -X main.version=$(VERSION)
+# A build with EXTRA says so (1.4.5-extra): it isn't a release, so it never
+# updates itself to one without them.
+LDFLAGS = -s -w -X main.version=$(VERSION)$(if $(strip $(EXTRA)),-extra)
 BINDIR ?= $(HOME)/.local/bin
 # macOS keeps what a program may reach on the local network by its code
 # signature, and Go's linker signs every binary ad hoc as "a.out". install
