@@ -228,6 +228,63 @@ func TestFoldersThatDontAnswer(t *testing.T) {
 	}
 }
 
+// An observer receives both replay and live output, but even a client
+// that sends sizes and keystrokes on that socket leaves the owner alone.
+func TestReadOnlyAttach(t *testing.T) {
+	h := newHarness(t)
+	h.pairAndLogin()
+	s, err := h.server.Sessions.Start(shortTemp(t), "echo ready; read line; echo got-$line; stty size; sleep 30", 80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.server.Sessions.Kill(s.ID)
+	dial := func(query string) *websocket.Conn {
+		t.Helper()
+		u := strings.Replace(h.srv.URL, "https://", "wss://", 1) + "/v1/sessions/" + s.ID + "/attach" + query
+		cfg, _ := websocket.NewConfig(u, "https://zoxot.invalid")
+		cfg.TlsConfig = &tls.Config{InsecureSkipVerify: true}
+		cfg.Header = http.Header{"Authorization": {"Bearer " + h.token}}
+		ws, err := websocket.DialConfig(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { ws.Close() })
+		ws.SetDeadline(time.Now().Add(5 * time.Second))
+		return ws
+	}
+	watch := dial("?readOnly=1&cols=100&rows=30")
+	for _, f := range []frame{
+		{text: true, data: []byte(`{"type":"resize","cols":110,"rows":40}`)},
+		{data: []byte("observer\r")},
+	} {
+		if err := frameCodec.Send(watch, f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	owner := dial("")
+	if err := frameCodec.Send(owner, frame{data: []byte("owner\r")}); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	for !strings.Contains(output.String(), "24 80") {
+		var f frame
+		if err := frameCodec.Receive(watch, &f); err != nil {
+			t.Fatalf("read: %v (seen %q)", err, output.String())
+		}
+		if f.text {
+			var c control
+			if json.Unmarshal(f.data, &c) == nil && c.Type == "size" && (c.Cols != 80 || c.Rows != 24) {
+				t.Fatalf("observer resized the session: %s", f.data)
+			}
+		} else {
+			output.Write(f.data)
+		}
+	}
+	if got := output.String(); !strings.Contains(got, "ready") || !strings.Contains(got, "got-owner") || strings.Contains(got, "observer") {
+		t.Fatalf("observer changed the input: %q", got)
+	}
+}
+
 // A device revoked while attached loses the session it has open.
 func TestRevokeEndsAnAttach(t *testing.T) {
 	h := newHarness(t)

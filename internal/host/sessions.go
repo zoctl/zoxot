@@ -91,19 +91,20 @@ type SessionInfo struct {
 
 // Summary is one row of the session list.
 type Summary struct {
-	ID        string    `json:"id"`
-	Source    string    `json:"source"`
-	Dir       string    `json:"dir"`
-	Command   string    `json:"command"`
-	Title     string    `json:"title"`
-	Created   time.Time `json:"created,omitzero"`
-	Updated   time.Time `json:"updated,omitzero"`
-	Active    bool      `json:"active"`
-	Status    *Status   `json:"status"`
-	Attention bool      `json:"attention"`
-	Notice    string    `json:"notice,omitempty"`
-	Preview   string    `json:"preview,omitempty"`
-	Socket    string    `json:"socket"`
+	ID        string        `json:"id"`
+	Source    string        `json:"source"`
+	Dir       string        `json:"dir"`
+	Command   string        `json:"command"`
+	Title     string        `json:"title"`
+	Created   time.Time     `json:"created,omitzero"`
+	Updated   time.Time     `json:"updated,omitzero"`
+	Active    bool          `json:"active"`
+	Status    *Status       `json:"status"`
+	Shell     *ShellCommand `json:"shell,omitempty"`
+	Attention bool          `json:"attention"`
+	Notice    string        `json:"notice,omitempty"`
+	Preview   string        `json:"preview,omitempty"`
+	Socket    string        `json:"socket"`
 }
 
 const gtachPrefix = "gtach-"
@@ -267,6 +268,7 @@ func (m *Sessions) list(watch bool) []Summary {
 		if w := watchers[f.id]; w != nil {
 			w.mu.Lock()
 			sc := w.scan
+			s.Shell = sc.Shell
 			s.Title, s.Updated, s.Attention, s.Notice, s.Preview = sc.Title, sc.Updated, sc.Attention, sc.Notice, sc.Preview
 			if sc.Status != nil {
 				st := *sc.Status
@@ -546,15 +548,20 @@ func RunSession() error {
 	signal.Notify(make(chan os.Signal, 1), syscall.SIGHUP, syscall.SIGPIPE)
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
+	lines := historyLines()
+	created := time.Now().UTC()
 	s, err := gtach.Start(context.Background(), gtach.Options{
 		Socket: spec.Socket, Command: spec.Argv, Env: spec.Env, Dir: spec.Dir,
 		Rows: spec.Rows, Cols: spec.Cols, Replay: true,
+		// When keeping output, even an immediate exit must wait for the
+		// relay to attach before the PTY's last bytes are discarded.
+		WaitForClient: lines > 0,
 	})
 	if err != nil {
 		fmt.Fprint(ready, err.Error())
 		return err
 	}
-	info := SessionInfo{ID: spec.ID, Dir: spec.Dir, Command: spec.Command, Created: time.Now().UTC(), PID: os.Getpid()}
+	info := SessionInfo{ID: spec.ID, Dir: spec.Dir, Command: spec.Command, Created: created, PID: os.Getpid()}
 	b, _ := json.Marshal(info)
 	sidecar := spec.Socket + ".json"
 	if err := writeAtomic(sidecar, b); err != nil {
@@ -567,10 +574,19 @@ func RunSession() error {
 	// goes through the relay.
 	ctx, cancel := context.WithCancel(context.Background())
 	r, rerr := startRelay(ctx, spec.Socket, spec.Rows, spec.Cols)
+	if lines > 0 && rerr != nil {
+		// A direct attach would normally work without a relay, but
+		// WaitForClient would then leave an unattended job waiting forever.
+		cancel()
+		fmt.Fprint(ready, rerr.Error())
+		s.Close()
+		return rerr
+	}
 	fmt.Fprint(ready, "ok")
 	ready.Close()
 	go func() { <-stop; s.Close() }()
 	err = s.Wait()
+	ended := time.Now().UTC()
 	// gtach has written the session's last output and closed: the relay
 	// reads to that end and stops on its own. Cancelled at once, it closed
 	// its connection with the last output unread, and it was lost.
@@ -581,9 +597,13 @@ func RunSession() error {
 		}
 	}
 	cancel()
+	var output string
 	if rerr == nil {
 		r.wait()
+		output = textTail(r.hist.data, lines)
 	}
+	// Failure to save a result mustn't change the command's exit status.
+	_ = saveFinished(filepath.Dir(spec.Socket), info, ended, err, output)
 	// Close stdio-less leftovers: the sidecar goes with the socket.
 	_ = os.Remove(sidecar)
 	if err != nil && !isExit(err) {
@@ -707,8 +727,8 @@ type watcher struct {
 	cancel   context.CancelFunc
 }
 
-// replayQuiet is how long after attaching output counts as replay: bells and
-// notifications in it are old news.
+// A direct gtach connection has no replay boundary. Only on those older
+// sessions do we estimate one.
 const replayQuiet = 500 * time.Millisecond
 
 func newWatcher(socket string, ours bool) *watcher {
@@ -778,6 +798,12 @@ func (w *watcher) run() {
 }
 
 func (w *watcher) watch() {
+	if w.ours {
+		if c, err := dialRelay(w.ctx, w.socket); err == nil {
+			w.watchRelay(c)
+			return
+		}
+	}
 	c, err := gtach.Dial(w.ctx, w.socket)
 	if err != nil {
 		// Nobody's listening: the session was killed outright and left its
@@ -807,19 +833,55 @@ func (w *watcher) watch() {
 	for {
 		n, err := c.Read(buf)
 		if n > 0 {
-			w.mu.Lock()
-			before, updated := w.scan.Attention, w.scan.Updated
-			_, _ = w.scan.Write(buf[:n])
-			if time.Since(attached) < replayQuiet {
-				// Replay isn't activity either: after a restart every
-				// session showed Active and sorted by when it was attached.
-				w.scan.Attention, w.scan.Updated = before, updated
-			}
-			w.mu.Unlock()
+			w.output(buf[:n], time.Since(attached) < replayQuiet)
 		}
 		if err != nil {
 			return
 		}
+	}
+}
+
+func (w *watcher) watchRelay(c *relayClient) {
+	defer c.Close()
+	w.reapOnce.Do(func() { go reap(w.socket) })
+	stop := context.AfterFunc(w.ctx, func() { c.Close() })
+	defer stop()
+	if c.Attach() != nil {
+		return
+	}
+	w.mu.Lock()
+	w.scan.resetParser()
+	w.mu.Unlock()
+	replaying := true
+	for {
+		kind, data, err := readRelay(c.conn)
+		if err != nil {
+			return
+		}
+		switch kind {
+		case relayOutput:
+			w.output(data, replaying)
+		case relayReplayed:
+			replaying = false
+			var shell ShellCommand
+			if json.Unmarshal(data, &shell) == nil && !shell.Started.IsZero() {
+				w.mu.Lock()
+				w.scan.Shell = &shell
+				w.mu.Unlock()
+			}
+		}
+	}
+}
+
+func (w *watcher) output(data []byte, replay bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	before, updated, shell := w.scan.Attention, w.scan.Updated, w.scan.Shell
+	_, _ = w.scan.Write(data)
+	if replay {
+		// Replay isn't new activity. Don't invent command times by
+		// recording when the replay arrived.
+		w.scan.Attention, w.scan.Updated, w.scan.Shell = before, updated, shell
 	}
 }
 

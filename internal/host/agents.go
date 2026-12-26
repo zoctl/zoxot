@@ -39,6 +39,10 @@ type Agents struct {
 	errs   map[string]string
 	listed time.Time
 	files  map[string]agentFile
+	older  []olderSession
+	// Some programs allow renaming a session file. Remember those found
+	// by paging so that a resume still finds the right file by ID.
+	renamed map[string]string
 
 	search agentSearch
 }
@@ -54,6 +58,14 @@ type AgentSession struct {
 	Open bool `json:"open,omitempty"`
 	// Terminal is the zoxot session already running it.
 	Terminal string `json:"terminal,omitempty"`
+	Excerpt  string `json:"excerpt,omitempty"`
+}
+
+// Older files already turned up in the directory scan. Leave them unopened
+// until someone asks for a page. Listers return their metadata directly.
+type olderSession struct {
+	AgentSession
+	path string
 }
 
 // agentFile is what one session file said, kept while it doesn't change.
@@ -202,6 +214,7 @@ func (a *Agents) Sessions(ctx context.Context) ([]AgentSession, map[string]strin
 		return a.list, a.errs
 	}
 	var list []AgentSession
+	var older []olderSession
 	errs := map[string]string{}
 	files := map[string]agentFile{}
 	for _, agent := range a.names() {
@@ -213,6 +226,7 @@ func (a *Agents) Sessions(ctx context.Context) ([]AgentSession, map[string]strin
 			if r.err != nil {
 				errs[agent] = r.err.Error()
 			}
+			count := 0
 			for _, s := range r.list {
 				// The folder goes back in every listing and is where a
 				// resume starts, as for the agents read from files.
@@ -224,16 +238,34 @@ func (a *Agents) Sessions(ctx context.Context) ([]AgentSession, map[string]strin
 				}
 				s.Agent, s.Terminal = agent, ""
 				s.Preview = clip(strings.Join(strings.Fields(s.Preview), " "), agentPreview)
-				list = append(list, s)
+				if count < agentListEach {
+					list = append(list, s)
+				} else {
+					older = append(older, olderSession{AgentSession: s})
+				}
+				count++
 			}
 			continue
 		}
 		if a.exe(agent) == "" {
 			continue
 		}
-		list = append(list, a.read(agent, files)...)
+		recent, rest := a.read(agent, files)
+		list = append(list, recent...)
+		older = append(older, rest...)
 	}
 	slices.SortStableFunc(list, func(x, y AgentSession) int { return y.Updated.Compare(x.Updated) })
+	slices.SortStableFunc(older, func(x, y olderSession) int { return y.Updated.Compare(x.Updated) })
+	if len(a.renamed) > 0 {
+		names := map[string]string{}
+		for _, e := range older {
+			if id := a.renamed[e.path]; id != "" {
+				names[e.path] = id
+			}
+		}
+		a.renamed = names
+	}
+	a.older = older
 	a.list, a.errs, a.files, a.listed = list, errs, files, time.Now()
 	return list, errs
 }
@@ -244,26 +276,55 @@ func (a *Agents) fresh() bool { return !a.listed.IsZero() && time.Since(a.listed
 // find returns one agent's session. Only a Lister's needs a whole listing.
 func (a *Agents) find(ctx context.Context, agent, id string) (AgentSession, bool) {
 	var list []AgentSession
+	var older []olderSession
 	if _, ok := a.Listers[agent]; ok {
 		list, _ = a.Sessions(ctx)
+		a.listMu.Lock()
+		older = a.older
+		a.listMu.Unlock()
 	} else {
 		a.listMu.Lock()
 		if a.fresh() {
-			list = a.list
+			list, older = a.list, a.older
 		} else {
-			list = a.read(agent, map[string]agentFile{})
+			list, older = a.read(agent, map[string]agentFile{})
 		}
 		a.listMu.Unlock()
 	}
 	i := slices.IndexFunc(list, func(s AgentSession) bool { return s.Agent == agent && s.ID == id })
-	if i < 0 {
-		return AgentSession{}, false
+	if i >= 0 {
+		return list[i], true
 	}
-	return list[i], true
+	// A resume takes only an ID. Re-read the matching file, even if we
+	// returned it in a previous search, and never trust a supplied folder.
+	for _, entry := range older {
+		if ctx.Err() != nil {
+			break
+		}
+		if entry.Agent != agent {
+			continue
+		}
+		if entry.path == "" {
+			if entry.ID == id {
+				return entry.AgentSession, true
+			}
+		} else if strings.HasSuffix(entry.path, id+".jsonl") || a.wasRenamed(entry.path, id) {
+			if s, ok := entry.load(); ok && s.ID == id {
+				return s, true
+			}
+		}
+	}
+	return AgentSession{}, false
+}
+
+func (a *Agents) wasRenamed(path, id string) bool {
+	a.listMu.Lock()
+	defer a.listMu.Unlock()
+	return a.renamed[path] == id
 }
 
 // read lists one agent's sessions from its newest files.
-func (a *Agents) read(agent string, files map[string]agentFile) []AgentSession {
+func (a *Agents) read(agent string, files map[string]agentFile) ([]AgentSession, []olderSession) {
 	paths, _ := filepath.Glob(a.glob(agent))
 	type stat struct {
 		path string
@@ -276,11 +337,13 @@ func (a *Agents) read(agent string, files map[string]agentFile) []AgentSession {
 			stats = append(stats, stat{p, info.Size(), info.ModTime()})
 		}
 	}
-	slices.SortFunc(stats, func(x, y stat) int { return y.mod.Compare(x.mod) })
+	slices.SortStableFunc(stats, func(x, y stat) int { return y.mod.Compare(x.mod) })
 	var out []AgentSession
+	var older []olderSession
 	for i, st := range stats {
-		if i == agentFilesEach || len(out) == agentListEach {
-			break
+		if i >= agentFilesEach || len(out) == agentListEach {
+			older = append(older, olderSession{AgentSession: AgentSession{Agent: agent, Updated: st.mod}, path: st.path})
+			continue
 		}
 		f, seen := a.files[st.path]
 		if !seen || f.size != st.size || !f.mod.Equal(st.mod) {
@@ -293,7 +356,7 @@ func (a *Agents) read(agent string, files map[string]agentFile) []AgentSession {
 			out = append(out, f.session)
 		}
 	}
-	return out
+	return out, older
 }
 
 // readAgentFile reads a session file's start, and its end when it's long:
@@ -379,15 +442,13 @@ type agentParse struct {
 	custom bool
 	// skip: a subagent's or a script's run, not a session to pick up.
 	skip bool
-	// collect keeps every prompt in prompts, for the search.
-	collect bool
-	prompts []string
-	size    int
+	// collect streams prompts to the search index as they arrive.
+	collect func(string)
 }
 
 func (p *agentParse) prompt(text string) {
 	text = strings.TrimSpace(text)
-	if (p.first != "" && !p.collect) || text == "" {
+	if (p.first != "" && p.collect == nil) || text == "" {
 		return
 	}
 	// What the agent adds as the user: instructions files, environment,
@@ -395,11 +456,8 @@ func (p *agentParse) prompt(text string) {
 	if strings.HasPrefix(text, "<") || strings.HasPrefix(text, "# AGENTS.md") || strings.HasPrefix(text, "Caveat:") {
 		return
 	}
-	// The search keeps searchPrompts of them, so collecting stops at the
-	// first one past that. Codex notes each prompt twice.
-	if n := len(p.prompts); p.collect && p.size <= searchPrompts && (n == 0 || p.prompts[n-1] != text) {
-		p.prompts = append(p.prompts, text)
-		p.size += len(text)
+	if p.collect != nil {
+		p.collect(text)
 	}
 	if p.first == "" {
 		p.first = text
@@ -451,7 +509,7 @@ func (p *agentParse) claude(line []byte) {
 		p.title = l.AITitle
 	case l.Type == "last-prompt" && l.LastPrompt != "":
 		p.last = l.LastPrompt
-	case l.Type == "user" && !l.IsMeta && !l.IsSidechain && (p.first == "" || p.collect):
+	case l.Type == "user" && !l.IsMeta && !l.IsSidechain && (p.first == "" || p.collect != nil):
 		for _, t := range texts(l.Message.Content, "text") {
 			p.prompt(t)
 		}
@@ -595,6 +653,9 @@ func (s *Server) agentSessions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	list, errs := s.Agents.Sessions(r.Context())
+	s.Agents.listMu.Lock()
+	hasOlder := len(s.Agents.older) > 0
+	s.Agents.listMu.Unlock()
 	terms := s.Sessions.Brief()
 	out := make([]AgentSession, len(list))
 	for i, a := range list {
@@ -603,7 +664,7 @@ func (s *Server) agentSessions(w http.ResponseWriter, r *http.Request) {
 		}
 		out[i] = a
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"agents": installed, "sessions": out, "problems": errs})
+	writeJSON(w, http.StatusOK, map[string]any{"agents": installed, "sessions": out, "problems": errs, "hasOlder": hasOlder})
 }
 
 // agentResume continues an agent's session in a terminal session in its

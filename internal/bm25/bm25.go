@@ -148,8 +148,23 @@ func (ix *Index) update() {
 // Search returns the k best documents scoring above 0, best first, ties
 // by lower id. k <= 0 returns all of them.
 func (ix *Index) Search(query string, k int) []Hit {
+	return ix.search(query, k, false)
+}
+
+// Matches ranks every document with a query term, including terms whose
+// IDF is zero or negative. On a computer with only one or two sessions
+// even an exact match may have a nonpositive score.
+func (ix *Index) Matches(query string) []Hit {
+	return ix.search(query, 0, true)
+}
+
+func (ix *Index) search(query string, k int, all bool) []Hit {
 	ix.update()
 	acc := make([]float64, len(ix.docs))
+	var matched []bool
+	if all {
+		matched = make([]bool, len(ix.docs))
+	}
 	if ix.n > 0 {
 		norm := func(id int32) float64 {
 			return (1 - b) + b*float64(len(ix.docs[id].tokens))/ix.avgdl
@@ -160,6 +175,9 @@ func (ix *Index) Search(query string, k int) []Hit {
 				continue // rank_bm25 adds 0 times the tf part
 			}
 			for _, p := range ix.postings[q] {
+				if all {
+					matched[p.doc] = true
+				}
 				tf := float64(p.tf)
 				// float64() stops arm64 fusing the multiply-add. Go
 				// still differs in the last bits: its math.Log isn't libm's.
@@ -169,7 +187,7 @@ func (ix *Index) Search(query string, k int) []Hit {
 	}
 	var hits []Hit
 	for i, s := range acc {
-		if s > 0 && ix.docs[i].alive {
+		if (s > 0 || all && matched[i]) && ix.docs[i].alive {
 			hits = append(hits, Hit{i, s})
 		}
 	}

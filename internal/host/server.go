@@ -74,6 +74,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /v1/agents/sessions", s.authed(s.agentSessions))
 	mux.Handle("GET /v1/agents/search", s.authed(s.agentSearch))
 	mux.Handle("POST /v1/agents/{agent}/sessions/{id}/resume", s.authed(s.agentResume))
+	mux.Handle("GET /v1/finished", s.authed(s.finished))
+	mux.Handle("GET /v1/finished/{id}", s.authed(s.finishedDetail))
 	mux.Handle("GET /v1/sessions", s.authed(s.list))
 	mux.Handle("POST /v1/sessions", s.authed(s.start))
 	mux.Handle("DELETE /v1/sessions/{id}", s.authed(s.kill))
@@ -353,18 +355,22 @@ func (s *Server) folders(w http.ResponseWriter, r *http.Request) {
 	}
 	hidden := r.URL.Query().Get("hidden") == "1"
 	names := []string{}
+	files := []string{}
+	includeFiles := r.URL.Query().Get("files") == "1"
 	for _, e := range entries {
 		if !hidden && strings.HasPrefix(e.Name(), ".") {
 			continue
 		}
-		isDir := e.IsDir()
+		isDir, regular := e.IsDir(), e.Type().IsRegular()
 		if e.Type()&os.ModeSymlink != 0 {
 			if info, err := os.Stat(filepath.Join(path, e.Name())); err == nil {
-				isDir = info.IsDir()
+				isDir, regular = info.IsDir(), info.Mode().IsRegular()
 			}
 		}
 		if isDir {
 			names = append(names, e.Name())
+		} else if includeFiles && regular && len(files) < 2000 {
+			files = append(files, e.Name())
 		}
 	}
 	sort.Slice(names, func(i, j int) bool { return strings.ToLower(names[i]) < strings.ToLower(names[j]) })
@@ -375,8 +381,12 @@ func (s *Server) folders(w http.ResponseWriter, r *http.Request) {
 	if parent == path {
 		parent = ""
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"path": path, "parent": parent, "folders": names,
-		"home": s.Home, "recent": s.Sessions.Recent()})
+	result := map[string]any{"path": path, "parent": parent, "folders": names,
+		"home": s.Home, "recent": s.Sessions.Recent()}
+	if includeFiles {
+		result["files"] = files
+	}
+	writeJSON(w, http.StatusOK, result)
 }
 
 // frame keeps a WebSocket message's type, which websocket.Message drops.
@@ -442,6 +452,9 @@ const attachInput = 16 << 20
 func (s *Server) attach(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	device, _ := s.Auth.Check(r)
+	// An observer follows the terminal at the existing size. This is a
+	// property of this connection, not a new kind of device permission.
+	readOnly := r.URL.Query().Get("readOnly") == "1"
 	cols, _ := strconv.Atoi(r.URL.Query().Get("cols"))
 	rows, _ := strconv.Atoi(r.URL.Query().Get("rows"))
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
@@ -472,7 +485,7 @@ func (s *Server) attach(w http.ResponseWriter, r *http.Request) {
 			defer c.Close()
 			conn.PayloadType = websocket.BinaryFrame
 			conn.MaxPayloadBytes = 1 << 20
-			if cols > 0 && rows > 0 && cols <= 1000 && rows <= 1000 {
+			if !readOnly && cols > 0 && rows > 0 && cols <= 1000 && rows <= 1000 {
 				_ = c.Resize(uint16(rows), uint16(cols))
 			}
 			if c.Attach() != nil {
@@ -610,6 +623,11 @@ func (s *Server) attach(w http.ResponseWriter, r *http.Request) {
 					var f frame
 					if err := frameCodec.Receive(conn, &f); err != nil {
 						return
+					}
+					// Keep reading to handle pings, pongs and close, but
+					// never forward a key, resize, or acknowledge a bell.
+					if readOnly {
+						continue
 					}
 					if f.text {
 						var ctl control

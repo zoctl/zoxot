@@ -282,6 +282,7 @@ type relay struct {
 
 	mu      sync.Mutex
 	hist    *history
+	clock   *Scanner
 	peers   map[*relayPeer]bool
 	src     *gtach.Client
 	closed  bool
@@ -305,25 +306,42 @@ func startRelay(ctx context.Context, socket string, rows, cols uint16) (*relay, 
 	_ = os.Chmod(path, 0o600)
 	r := &relay{socket: socket, ln: ln, limit: gtach.ReplayLimit, hist: newHistory(gtach.ReplayLimit, rows, cols),
 		peers: map[*relayPeer]bool{}, done: make(chan struct{})}
+	// WaitForClient can hold a fast command's output for us. Make sure
+	// it has its first client before reporting a successful start.
+	c, err := gtach.Dial(ctx, socket)
+	if err == nil {
+		err = c.Attach()
+		if err != nil {
+			c.Close()
+		}
+	}
+	if err != nil {
+		ln.Close()
+		return nil, err
+	}
 	go r.accept()
-	go r.read(ctx)
+	go r.read(ctx, c)
 	return r, nil
 }
 
 // wait returns once the relay has stopped.
 func (r *relay) wait() { <-r.done }
 
-func (r *relay) read(ctx context.Context) {
+func (r *relay) read(ctx context.Context, initial *gtach.Client) {
 	defer close(r.done)
 	defer r.shutdown()
 	first := true
-	for ctx.Err() == nil {
-		c, err := gtach.Dial(ctx, r.socket)
-		if err != nil {
-			return
+	for {
+		c := initial
+		if !first {
+			var err error
+			c, err = gtach.Dial(ctx, r.socket)
+			if err != nil {
+				return
+			}
 		}
 		stop := context.AfterFunc(ctx, func() { c.Close() })
-		if c.Attach() == nil {
+		if first || c.Attach() == nil {
 			r.mu.Lock()
 			r.src = c
 			if !first {
@@ -332,6 +350,9 @@ func (r *relay) read(ctx context.Context) {
 				// history, so start over from that, and have every peer
 				// attach again for it.
 				r.hist = r.hist.restarted()
+				if r.clock != nil {
+					r.clock.resetParser()
+				}
 				for p := range r.peers {
 					p.close()
 					delete(r.peers, p)
@@ -357,6 +378,7 @@ func (r *relay) read(ctx context.Context) {
 		c.Close()
 		select {
 		case <-ctx.Done():
+			return
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
@@ -366,6 +388,11 @@ func (r *relay) output(p []byte) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.hist.write(p)
+	if r.clock == nil {
+		r.clock = NewScanner()
+		r.clock.shellOnly = true
+	}
+	_, _ = r.clock.Write(p)
 	// Most sessions sit with nobody attached: no copy for nobody.
 	if len(r.peers) > 0 {
 		r.broadcast(relayMessage(relayOutput, p))
@@ -437,7 +464,15 @@ func (r *relay) serve(conn net.Conn) {
 				return
 			}
 			if !r.peers[p] {
-				for _, m := range r.hist.replay() {
+				replay := r.hist.replay()
+				// The watcher uses the real timestamps, even if the
+				// command started before the replay. Older peers ignore
+				// the payload on the end marker.
+				if r.clock != nil && r.clock.Shell != nil {
+					j, _ := json.Marshal(r.clock.Shell)
+					replay[len(replay)-1] = relayMessage(relayReplayed, j)
+				}
+				for _, m := range replay {
 					p.send(m)
 				}
 				r.peers[p] = true

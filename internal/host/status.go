@@ -23,6 +23,15 @@ type Status struct {
 	Progress int    `json:"progress"`
 }
 
+// ShellCommand describes the last command marked by the shell (OSC 133).
+// A missing marker leaves its time unknown. The terminal text between
+// markers never becomes a command to run.
+type ShellCommand struct {
+	Started  time.Time `json:"started,omitzero"`
+	Ended    time.Time `json:"ended,omitzero"`
+	ExitCode *int      `json:"exitCode,omitempty"`
+}
+
 // Scanner watches a session's output without emulating a screen. It keeps
 // the title, working directory, program status, the last notification and a
 // rough last line of text for the session list. The phone runs the real
@@ -35,6 +44,7 @@ type Scanner struct {
 	Title     string
 	Dir       string
 	Status    *Status
+	Shell     *ShellCommand
 	Notice    string
 	Attention bool
 	Preview   string
@@ -45,6 +55,11 @@ type Scanner struct {
 	last    []byte
 	pending bool
 	now     func() time.Time
+	// collectLine is used only when saving an optional tail at exit.
+	collectLine func([]byte)
+	// The relay follows only OSC 133, to timestamp a command before a
+	// watcher first attaches. Skip all the work of building previews.
+	shellOnly bool
 	// kitty holds an OSC 99 notification's title and body while its
 	// pieces arrive, kittyID its identifier.
 	kitty   [2]string
@@ -78,6 +93,14 @@ func (s *Scanner) Write(p []byte) (int, error) {
 	for i := 0; i < len(p); {
 		switch s.state {
 		case sGround:
+			if s.shellOnly {
+				j := bytes.IndexByte(p[i:], 0x1b)
+				if j < 0 {
+					return len(p), nil
+				}
+				i += j
+				break
+			}
 			// Text is most of the output, and every session's goes through
 			// here: a run of it is taken at once, not a byte at a time.
 			j := i
@@ -164,7 +187,7 @@ func (s *Scanner) step(c byte) {
 			s.state = sEscIntermediate
 		case 'c':
 			// RIS: a full reset drops every program status record.
-			s.Status, s.saw7501, s.Title = nil, false, ""
+			s.Status, s.Shell, s.saw7501, s.Title = nil, nil, false, ""
 			s.kitty, s.kittyID = [2]string{}, ""
 			s.commitLine()
 			s.state = sGround
@@ -263,6 +286,9 @@ func (s *Scanner) commitLine() {
 	if !hasText(l) {
 		return
 	}
+	if s.collectLine != nil {
+		s.collectLine(l)
+	}
 	s.last = append(s.last[:0], l...)
 	s.pending = true
 }
@@ -292,6 +318,9 @@ func (s *Scanner) osc() {
 		return
 	}
 	num, rest, _ := bytes.Cut(body, []byte(";"))
+	if s.shellOnly && string(num) != "133" {
+		return
+	}
 	switch string(num) {
 	case "0", "2":
 		s.Title = clip(cleanText(string(rest)), 200)
@@ -320,12 +349,36 @@ func (s *Scanner) osc() {
 	case "99":
 		s.kittyNotify(string(rest))
 	case "133":
-		if bytes.HasPrefix(rest, []byte("A")) && s.Status != nil {
-			// A new prompt ends working and blocked records.
-			if s.Status.State == "working" || s.Status.State == "blocked" {
-				s.Status = nil
-			}
+		s.shellMarker(string(rest))
+	}
+}
+
+func (s *Scanner) shellMarker(body string) {
+	marker, args, _ := strings.Cut(body, ";")
+	switch marker {
+	case "A":
+		// A new prompt ends working and blocked records, and a command
+		// that didn't say how it ended.
+		if s.Status != nil && (s.Status.State == "working" || s.Status.State == "blocked") {
+			s.Status = nil
 		}
+		if s.Shell != nil && s.Shell.Ended.IsZero() {
+			s.Shell = nil
+		}
+	case "C":
+		s.Shell = &ShellCommand{Started: s.Updated}
+	case "D":
+		// A startup prompt sometimes says D before the first command.
+		if s.Shell == nil || !s.Shell.Ended.IsZero() {
+			return
+		}
+		cmd := &ShellCommand{Started: s.Shell.Started, Ended: s.Updated}
+		code, _, _ := strings.Cut(args, ";")
+		if v, err := strconv.ParseUint(code, 10, 8); err == nil {
+			n := int(v)
+			cmd.ExitCode = &n
+		}
+		s.Shell = cmd
 	}
 }
 

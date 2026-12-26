@@ -2,6 +2,7 @@ package host
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -113,9 +114,8 @@ func TestAgentSearchStopsWhenGivenUp(t *testing.T) {
 	}
 }
 
-// A session whose prompts filled the index's share isn't read again as it
-// grows.
-func TestAgentSearchStopsReadingAFullSession(t *testing.T) {
+// A full session keeps a rolling window of whole prompts.
+func TestAgentSearchRollsForward(t *testing.T) {
 	path := filepath.Join(shortTemp(t), "s.jsonl")
 	line := func(c string) string {
 		return `{"type":"user","message":{"role":"user","content":"` + strings.Repeat(c, 30<<10) + `"}}` + "\n"
@@ -124,14 +124,65 @@ func TestAgentSearchStopsReadingAFullSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	var d searchDoc
-	d.readPrompts("claude", path)
-	if !d.full || len(d.prompts) != 2 {
-		t.Fatalf("full %v, %d prompts", d.full, len(d.prompts))
+	d.readPrompts(t.Context(), "claude", path)
+	if d.size > searchPrompts || len(d.prompts) != 2 || d.prompts[0][0] != 'b' || d.prompts[1][0] != 'c' {
+		t.Fatalf("%d bytes in %d prompts", d.size, len(d.prompts))
 	}
 	appendLines(t, path, line("d"))
-	d.readPrompts("claude", path)
-	if fi, _ := os.Stat(path); d.read != fi.Size() || len(d.prompts) != 2 {
+	d.readPrompts(t.Context(), "claude", path)
+	if fi, _ := os.Stat(path); d.read != fi.Size() || len(d.prompts) != 2 || d.prompts[0][0] != 'c' || d.prompts[1][0] != 'd' {
 		t.Fatalf("read %d of %d, %d prompts", d.read, fi.Size(), len(d.prompts))
+	}
+}
+
+func TestSearchOlderFiles(t *testing.T) {
+	h := newHarness(t)
+	key, pub := newKey(t)
+	var paired struct{ Device string }
+	h.do("POST", "/v1/pair", map[string]string{"name": "Phone", "key": pub, "proof": ""}, &paired)
+	h.login(key, paired.Device)
+	a := fakeAgents(t, h.server.Home)
+	h.server.Agents = a
+	dir := filepath.Join(a.dir("claude"), "-test")
+	now := time.Now()
+	for i := range agentListEach + olderPage {
+		writeLines(t, filepath.Join(dir, fmt.Sprintf("%08x.jsonl", i)), now,
+			`{"type":"user","cwd":"/work/app","message":{"content":"test session"}}`)
+	}
+	// Last on the second page. A renamed Pi file still resumes by ID.
+	path := filepath.Join(a.dir("pi"), "older", "renamed.jsonl")
+	for i := range agentListEach {
+		writeLines(t, filepath.Join(a.dir("pi"), "test", fmt.Sprintf("%08x.jsonl", i)), now,
+			fmt.Sprintf(`{"type":"session","id":"%08x","cwd":"/work/app"}`, i),
+			`{"type":"session_info","name":"test session"}`)
+	}
+	writeLines(t, path, now.Add(-24*time.Hour),
+		`{"type":"session","id":"55555555","cwd":"`+h.server.Home+`"}`,
+		`{"type":"session_info","name":"earlier work"}`,
+		`{"type":"message","message":{"role":"user","content":"`+strings.Repeat("🌱", 100)+` riverbank project"}}`)
+	if hits := a.Search(context.Background(), "riverbank"); len(hits) != 0 {
+		t.Fatal("older file was read by the recent search")
+	}
+	type page struct {
+		Older []AgentSession
+		Next  *int
+	}
+	var first, second page
+	if c := h.do("GET", "/v1/agents/search?older=0&q=riverbank", nil, &first); c != 200 || len(first.Older) != 0 || first.Next == nil || *first.Next != olderPage {
+		t.Fatalf("first older page %d %+v", c, first)
+	}
+	if c := h.do("GET", fmt.Sprintf("/v1/agents/search?older=%d&q=riverbank", *first.Next), nil, &second); c != 200 || len(second.Older) != 1 || second.Next != nil ||
+		!strings.Contains(second.Older[0].Excerpt, "riverbank project") || second.Older[0].Preview != "earlier work" {
+		t.Fatalf("second older page %d %+v", c, second)
+	}
+	a.listed = time.Time{}
+	var s Summary
+	if c := h.do("POST", "/v1/agents/pi/sessions/55555555/resume", map[string]int{"cols": 80, "rows": 24}, &s); c != 201 || s.Dir != h.server.Home {
+		t.Fatalf("older resume %d %+v", c, s)
+	}
+	_ = h.server.Sessions.Kill(s.ID)
+	if c := h.do("GET", "/v1/agents/search?older=-1", nil, nil); c != 400 {
+		t.Fatalf("negative offset %d", c)
 	}
 }
 
@@ -155,7 +206,7 @@ func TestAgentSearchAPI(t *testing.T) {
 	}
 	h.server.Agents = fakeAgents(t, h.server.Home)
 	var r struct{ Hits []AgentHit }
-	if c := h.do("GET", "/v1/agents/search?q=deploy+plan", nil, &r); c != 200 || hitNames(r.Hits) != "codex 019a0000" {
+	if c := h.do("GET", "/v1/agents/search?q=deploy+plan", nil, &r); c != 200 || hitNames(r.Hits) != "codex 019a0000" || r.Hits[0].Excerpt != "Review the deploy plan" {
 		t.Fatalf("search: %d %+v", c, r.Hits)
 	}
 	var empty map[string]any

@@ -47,6 +47,7 @@ Usage:
   zoxot revoke ID|NAME                    unpair a device
   zoxot new [-dir DIR] [COMMAND ...]      start a session here (default: your login shell);
                                           one argument is a shell line
+  zoxot attach ID                         join a session (Ctrl-\ detaches)
   zoxot ls                                list sessions
   zoxot kill ID ...                       end sessions
   zoxot peers                             list zoxot servers on this network
@@ -90,6 +91,8 @@ func main() {
 		err = newSession(args)
 	case "ls", "list":
 		err = list(args)
+	case "attach":
+		err = attach(args)
 	case "kill":
 		err = kill(args)
 	case "service":
@@ -209,6 +212,7 @@ func serve(args []string) error {
 	srv := httpServer(*addr, s.Handler(), host.TLSConfig(cert))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	go m.PruneFinished(ctx)
 	if runtime.GOOS == "darwin" {
 		go keepLogShort(ctx, launchd{home: home}.logFile())
 	}
@@ -720,7 +724,7 @@ func newSession(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Started %s. Join it here with:\n\n  gtach -a %s\n", s.ID, s.Socket)
+	fmt.Printf("Started %s. Join it here with:\n\n  zoxot attach %s\n", s.ID, s.ID)
 	return nil
 }
 

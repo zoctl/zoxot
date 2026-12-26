@@ -7,5 +7,5 @@ This product includes, each under its own license (its LICENSE file):
 
 - github.com/pkar/gtach, MIT, Copyright (c) 2026 pkar
 - github.com/creack/pty, MIT, Copyright (c) 2011 Keith Rarick
-- golang.org/x/net and golang.org/x/sys, BSD 3-Clause, Copyright 2009 The
-  Go Authors
+- golang.org/x/net, golang.org/x/sys and golang.org/x/term, BSD 3-Clause,
+  Copyright 2009 The Go Authors

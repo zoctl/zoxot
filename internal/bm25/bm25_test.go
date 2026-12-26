@@ -90,6 +90,22 @@ func TestWords(t *testing.T) {
 	}
 }
 
+func TestMatchesIncludesZeroAndNegativeScores(t *testing.T) {
+	ix := New()
+	id := ix.Add("one")
+	if h := ix.Matches("one"); len(h) != 1 || h[0].ID != id || h[0].Score >= 0 {
+		t.Fatalf("one document: %v", h)
+	}
+	ix.Add("two")
+	if h := ix.Matches("one"); len(h) != 1 || h[0].ID != id || h[0].Score != 0 {
+		t.Fatalf("two documents: %v", h)
+	}
+	ix.Remove(id)
+	if h := ix.Matches("one"); len(h) != 0 {
+		t.Fatalf("after removal: %v", h)
+	}
+}
+
 func TestSearchK(t *testing.T) {
 	ix := New()
 	ix.Add("a b")

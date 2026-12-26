@@ -11,12 +11,17 @@ After that, `zoxot pair` shows a one-time code the other device types, or a `zox
 ```sh
 zoxot new         # start a session
 zoxot ls          # list them, with each one's socket
+zoxot attach ID  # join by ID, Ctrl-\ detaches
 zoxot kill ID
 ```
 
 Sessions run the account's login shell, so a `chsh` counts from the next one. `ZOXOT_SHELL` in the server's environment overrides it.
 
+The attach command uses the built-in client and follows terminal resizes. The server keeps results for managed sessions as described in [Status and approvals](status.md).
+
 Each session is a [gtach](https://github.com/pkar/gtach) session: join one at the computer with `gtach -a SOCKET` and detach with Ctrl-\\.
+
+An authenticated WebSocket connection to `/v1/sessions/{id}/attach?readOnly=1` watches the output and follows the current terminal size. The server ignores input and size changes from this connection. The mode applies to that socket alone. The paired device can open a separate interactive connection.
 
 ## Finding and waking computers
 
@@ -42,13 +47,17 @@ Where a coding agent is installed (on `PATH`, `~/.local/bin`, `~/go/bin`, `~/.cl
 | Codex | `~/.codex/sessions`, interactive ones only | `CODEX_HOME` | `codex resume ID` |
 | Pi | `~/.pi/agent/sessions` | `PI_CODING_AGENT_DIR` | `pi --session ID` |
 
-It reads only the start and end of each file, and only again once it changes. A session shows by its name or title, else its first prompt.
+The recent list shows up to 100 sessions per agent. It reads only the start and end of each of the 150 newest files per agent, and only again once a file changes. A session shows by its name or title, else its first prompt.
 
-`GET /v1/agents/search` ranks them by every prompt typed in them, with the name and folder (BM25). Each file's prompts are read once, then only what's been added.
+`GET /v1/agents/search?q=...` ranks recent sessions by name, folder and prompts (BM25). Each file's prompts are read once, then only what's been added. The index keeps up to 64 KiB of the most recent whole prompts per session in memory. Lines over 64 KiB are skipped. A result can include a short excerpt of a matching prompt.
+
+When `GET /v1/agents/sessions` reports `hasOlder`, add `older=0` to the search to start paging through older sessions. Leave `q` blank to browse. Each page checks up to 40 older files or listings. The response contains `older` (matching sessions) and `next` (the next offset to pass as `older`, or null at the end). Even an empty page may have a successor. Older prompts are read on demand and discarded after the search. Agents that provide their own listings are searched by name and folder.
 
 Continuing one starts it in a session in its folder, or opens the session already running it.
 
 ## Pictures and files
+
+For a browser, `GET /v1/folders?files=1` includes regular files alongside subfolders (up to 2,000 of each). File transfers use the same authenticated `/v1/files` endpoints. Nonempty uploads up to 32 MiB go to the server's upload folder and get unique names.
 
 A picture pasted on a device goes to the computer, which keeps it for 30 days in a folder of its own (`pasted` in its cache folder, or under `ZOXOT_HOME`). Its path is typed into the session, the way a desktop terminal pastes a dropped file.
 
