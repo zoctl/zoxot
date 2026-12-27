@@ -792,6 +792,9 @@ func (w *watcher) close() { w.cancel() }
 func (w *watcher) run() {
 	for w.ctx.Err() == nil {
 		w.watch()
+		w.mu.Lock()
+		w.scan.Conversation = ""
+		w.mu.Unlock()
 		select {
 		case <-w.ctx.Done():
 		case <-time.After(time.Second):

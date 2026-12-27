@@ -96,7 +96,15 @@ func TestConversationSummary(t *testing.T) {
 	if err != nil || !strings.Contains(string(live), `"conversation":"x"`) {
 		t.Fatalf("live: %s, %v", live, err)
 	}
+	q := []byte(`{"Instance":"x","Action":"snapshot"}`)
+	w.scan.Attention = true
+	if data := m.conversationInput("s", q); !strings.HasPrefix(string(data), "\x1b]7503;request;") || !w.scan.Attention {
+		t.Fatal("snapshot missing or acknowledged a bell")
+	}
 	w.output([]byte("\x1b]133;A\x07"), false)
+	if m.conversationInput("s", q) != nil {
+		t.Fatal("wrote to a shell")
+	}
 	cleared, err := json.Marshal(m.List())
 	if err != nil || strings.Contains(string(cleared), `"conversation"`) {
 		t.Fatalf("cleared: %s, %v", cleared, err)

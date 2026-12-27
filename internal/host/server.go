@@ -413,11 +413,36 @@ var frameCodec = websocket.Codec{
 	},
 }
 
+// Don't type a background refresh into a prompt that replaced the program
+// since the last list. The program still checks the instance on receipt.
+func (m *Sessions) conversationInput(id string, request []byte) []byte {
+	var q struct{ Instance, Action string }
+	if base64.StdEncoding.EncodedLen(len(request))+16 > 65536 || json.Unmarshal(request, &q) != nil || q.Instance == "" {
+		return nil
+	}
+	m.mu.Lock()
+	w := m.watchers[id]
+	m.mu.Unlock()
+	if w == nil {
+		return nil
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.scan.Conversation != q.Instance {
+		return nil
+	}
+	if q.Action != "snapshot" {
+		w.scan.Attention = false
+	}
+	return []byte("\x1b]7503;request;" + base64.StdEncoding.EncodeToString(request) + "\x1b\\")
+}
+
 // control is a text message on the attach socket.
 type control struct {
-	Type string `json:"type"`
-	Cols int    `json:"cols,omitempty"`
-	Rows int    `json:"rows,omitempty"`
+	Type    string `json:"type"`
+	Request []byte `json:"request,omitempty"`
+	Cols    int    `json:"cols,omitempty"`
+	Rows    int    `json:"rows,omitempty"`
 }
 
 // attach bridges a WebSocket to a session: binary frames carry terminal bytes
@@ -634,7 +659,16 @@ func (s *Server) attach(w http.ResponseWriter, r *http.Request) {
 					}
 					if f.text {
 						var ctl control
-						if json.Unmarshal(f.data, &ctl) == nil && ctl.Type == "resize" &&
+						if json.Unmarshal(f.data, &ctl) != nil {
+							continue
+						}
+						if ctl.Type == "conversation" {
+							if data := s.Sessions.conversationInput(id, ctl.Request); data != nil && !in.put(data, false) {
+								return
+							}
+							continue
+						}
+						if ctl.Type == "resize" &&
 							ctl.Cols > 0 && ctl.Rows > 0 && ctl.Cols <= 1000 && ctl.Rows <= 1000 &&
 							!in.put(f.data, true) {
 							return

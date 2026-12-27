@@ -44,8 +44,7 @@ start (OSC 133 A) or a root OSC 7501 `state=clear` removes the field.
 The server reads only the announcement, not the conversation payloads or
 screen text, to discover this capability.
 
-A device sends a request on tty input, at most 65536 bytes including
-framing:
+Send a WebSocket text message `{"type":"conversation","request":"BASE64_JSON"}` on an interactive attach. Read-only connections ignore it. The server checks the instance against the watcher before passing it to tty input. Snapshot requests don't clear the bell. The program must still reject stale instances and choices. The tty frame is at most 65536 bytes including framing:
 
 ```
 ESC ]7503;request;BASE64_JSON ST
