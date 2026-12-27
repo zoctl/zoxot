@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -37,18 +38,19 @@ type ShellCommand struct {
 // rough last line of text for the session list. The phone runs the real
 // emulator; this only has to be good enough for a one-line summary.
 type Scanner struct {
-	state     int
-	buf       []byte
-	line      []byte
-	saw7501   bool
-	Title     string
-	Dir       string
-	Status    *Status
-	Shell     *ShellCommand
-	Notice    string
-	Attention bool
-	Preview   string
-	Updated   time.Time
+	state        int
+	buf          []byte
+	line         []byte
+	saw7501      bool
+	Title        string
+	Dir          string
+	Status       *Status
+	Conversation string
+	Shell        *ShellCommand
+	Notice       string
+	Attention    bool
+	Preview      string
+	Updated      time.Time
 	// last is the newest line with text, made into Preview once a write
 	// is done: a build's output is thousands of lines a second, and each
 	// was copied, cleaned and clipped only for the next to replace it.
@@ -312,6 +314,9 @@ func (s *Scanner) resetParser() {
 	s.state, s.buf, s.kitty, s.kittyID = sGround, s.buf[:0], [2]string{}, ""
 }
 
+// An empty instance withdraws the advertisement.
+var conversationInstance = regexp.MustCompile(`^[A-Za-z0-9_-]{0,64}$`)
+
 func (s *Scanner) osc() {
 	body := s.buf
 	if len(body) == 1 && body[0] == 0 {
@@ -330,6 +335,14 @@ func (s *Scanner) osc() {
 		}
 	case "7501":
 		s.programStatus(string(rest))
+	case "7503":
+		// Only an ST-terminated hello advertises a conversation.
+		if s.state != sOSCEsc {
+			return
+		}
+		if id, ok := bytes.CutPrefix(rest, []byte("hello;")); ok && conversationInstance.Match(id) {
+			s.Conversation = string(id)
+		}
 	case "9":
 		if p, ok := bytes.CutPrefix(rest, []byte("4;")); ok {
 			s.progress(string(p))
@@ -357,6 +370,7 @@ func (s *Scanner) shellMarker(body string) {
 	marker, args, _ := strings.Cut(body, ";")
 	switch marker {
 	case "A":
+		s.Conversation = ""
 		// A new prompt ends working and blocked records, and a command
 		// that didn't say how it ended.
 		if s.Status != nil && (s.Status.State == "working" || s.Status.State == "blocked") {
@@ -513,6 +527,7 @@ func (s *Scanner) programStatus(body string) {
 	}
 	s.saw7501 = true
 	if st.State == "clear" {
+		s.Conversation = ""
 		s.Status = nil
 		return
 	}

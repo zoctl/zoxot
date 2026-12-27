@@ -2,8 +2,11 @@ package host
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"math/rand"
+	"net"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -39,6 +42,66 @@ func TestScannerCursorMovesSplitLines(t *testing.T) {
 }
 
 func b64(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+
+func TestScannerConversation(t *testing.T) {
+	const hello = "\x1b]7503;hello;"
+	const st = "\x1b\\"
+	id := "-Az_" + strings.Repeat("9", 60)
+	sc := NewScanner()
+	for _, b := range []byte(hello + id + st) {
+		sc.Write([]byte{b})
+	}
+	if sc.Conversation != id || sc.Attention || sc.Preview != "" {
+		t.Fatalf("conversation %q, attention %v, preview %q", sc.Conversation, sc.Attention, sc.Preview)
+	}
+	for _, in := range []string{
+		"7503;hello;other\n", hello + "other\x07", "\x1b]7503;hello" + st,
+		hello + id + "x" + st, hello + "a.b" + st, hello + "a;b" + st,
+		hello + "a b" + st, hello + "é" + st,
+		"\x1b]7503;part;1;0;true;e30=" + st, "\x1b]7503;request;e30=" + st,
+		"\x1b]7501;state=clear:id=child" + st,
+	} {
+		sc.Write([]byte(in))
+		if sc.Conversation != id {
+			t.Fatalf("%q changed conversation to %q", in, sc.Conversation)
+		}
+	}
+	for _, clear := range []string{hello + st, "\x1b]133;A\x07", "\x1b]7501;state=clear" + st} {
+		sc.Write([]byte(hello + "x" + st + clear))
+		if sc.Conversation != "" {
+			t.Errorf("%q kept conversation %q", clear, sc.Conversation)
+		}
+	}
+}
+
+func TestConversationSummary(t *testing.T) {
+	m := NewSessions(shortTemp(t), "", "", "")
+	socket := filepath.Join(m.Dir, "s")
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	w := newWatcher(socket, true)
+	defer w.close()
+	m.watchers["s"] = w
+
+	w.output([]byte("\x1b]7503;hello;previous\x1b\\"), true)
+	rows := m.List()
+	if len(rows) != 1 || rows[0].Conversation != "previous" || !rows[0].Updated.IsZero() || rows[0].Attention {
+		t.Fatalf("replay: %+v", rows)
+	}
+	w.output([]byte("\x1b]7503;hello;x\x1b\\"), false)
+	live, err := json.Marshal(m.List())
+	if err != nil || !strings.Contains(string(live), `"conversation":"x"`) {
+		t.Fatalf("live: %s, %v", live, err)
+	}
+	w.output([]byte("\x1b]133;A\x07"), false)
+	cleared, err := json.Marshal(m.List())
+	if err != nil || strings.Contains(string(cleared), `"conversation"`) {
+		t.Fatalf("cleared: %s, %v", cleared, err)
+	}
+}
 
 func TestScannerProgramStatus(t *testing.T) {
 	sc := scan("\x1b]7501;state=blocked:kind=permission:app=terraform:msg=" + b64("Apply 3 to add?") + "\x1b\\")

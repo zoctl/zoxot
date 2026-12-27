@@ -91,20 +91,21 @@ type SessionInfo struct {
 
 // Summary is one row of the session list.
 type Summary struct {
-	ID        string        `json:"id"`
-	Source    string        `json:"source"`
-	Dir       string        `json:"dir"`
-	Command   string        `json:"command"`
-	Title     string        `json:"title"`
-	Created   time.Time     `json:"created,omitzero"`
-	Updated   time.Time     `json:"updated,omitzero"`
-	Active    bool          `json:"active"`
-	Status    *Status       `json:"status"`
-	Shell     *ShellCommand `json:"shell,omitempty"`
-	Attention bool          `json:"attention"`
-	Notice    string        `json:"notice,omitempty"`
-	Preview   string        `json:"preview,omitempty"`
-	Socket    string        `json:"socket"`
+	ID           string        `json:"id"`
+	Source       string        `json:"source"`
+	Dir          string        `json:"dir"`
+	Command      string        `json:"command"`
+	Title        string        `json:"title"`
+	Created      time.Time     `json:"created,omitzero"`
+	Updated      time.Time     `json:"updated,omitzero"`
+	Active       bool          `json:"active"`
+	Status       *Status       `json:"status"`
+	Conversation string        `json:"conversation,omitempty"`
+	Shell        *ShellCommand `json:"shell,omitempty"`
+	Attention    bool          `json:"attention"`
+	Notice       string        `json:"notice,omitempty"`
+	Preview      string        `json:"preview,omitempty"`
+	Socket       string        `json:"socket"`
 }
 
 const gtachPrefix = "gtach-"
@@ -268,6 +269,7 @@ func (m *Sessions) list(watch bool) []Summary {
 		if w := watchers[f.id]; w != nil {
 			w.mu.Lock()
 			sc := w.scan
+			s.Conversation = sc.Conversation
 			s.Shell = sc.Shell
 			s.Title, s.Updated, s.Attention, s.Notice, s.Preview = sc.Title, sc.Updated, sc.Attention, sc.Notice, sc.Preview
 			if sc.Status != nil {

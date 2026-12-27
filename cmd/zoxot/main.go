@@ -212,6 +212,7 @@ func serve(args []string) error {
 	srv := httpServer(*addr, s.Handler(), host.TLSConfig(cert))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	s.StartPush(ctx)
 	go m.PruneFinished(ctx)
 	if runtime.GOOS == "darwin" {
 		go keepLogShort(ctx, launchd{home: home}.logFile())

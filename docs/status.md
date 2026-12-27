@@ -3,6 +3,7 @@
 zoxot doesn't know about any one program. It reads what programs already tell terminals:
 
 - OSC 7501 program status (idle, working, done, blocked on a permission, question or sign-in, error), with a message and progress
+- OSC 7503 conversation announcements
 - OSC 9;4 progress
 - OSC 9, 777 and 99 desktop notifications, and the bell
 - OSC 0/2 titles and OSC 7 working folders
@@ -25,6 +26,61 @@ program: ESC ] 7502 ; done ; id=ID ST
 - `sig` is a DER ECDSA signature over SHA-256 of these, joined by newlines: `osc7502-approve-v1`, the ID, exp, and the app, what and nonce fields as sent.
 - A program trusts each device's key the first time it sees it, so show the user the key's fingerprint then.
 - The program should say `done` once a request is settled, so a reattach's replay doesn't ask again.
+
+## Conversations (OSC 7503)
+
+A program advertises a conversation on tty output. Here `ESC` is byte
+`0x1b`, `ST` is `ESC` followed by `\`, and the spaces around them are
+for readability only.
+
+```
+ESC ]7503;hello;INSTANCE ST
+```
+
+`INSTANCE` is 1 to 64 ASCII letters, digits, underscores or hyphens. The
+server puts it in the session summary's optional `conversation` string
+on both live output and replay. An empty instance (`hello;`), a prompt
+start (OSC 133 A) or a root OSC 7501 `state=clear` removes the field.
+The server reads only the announcement, not the conversation payloads or
+screen text, to discover this capability.
+
+A device sends a request on tty input, at most 65536 bytes including
+framing:
+
+```
+ESC ]7503;request;BASE64_JSON ST
+```
+
+`BASE64_JSON` is a base64-encoded JSON object. `instance` names the
+advertised instance and `request` is a 36-character UUID. `action` is
+`snapshot`, `send`, `queue`, `stop` or `answer`. Use `text` for message
+text, `id` for the choice ID and `revision` for the last known hash.
+
+The program replies on tty output:
+
+```
+ESC ]7503;part;SERIAL;INDEX;FINAL;BASE64CHUNK ST
+```
+
+`SERIAL` is a uint64 that increases per instance. `INDEX` starts at 0
+and increases by one per part. `FINAL` is `false` except on the last
+part, where it is `true`. Encode one JSON object as base64, then split
+it into chunks of at most 3072 characters. Join the chunks for that
+serial in index order before decoding.
+
+- `instance` and `request` echo the request. `serial` matches `SERIAL`.
+- `state` is `idle`, `working`, `blocked` or `following`. `detail` is
+  display text, `revision` is the current hash and `queued` is an integer
+  count. An optional `error` string describes a failure.
+- `choices`, when present, is an array of objects with `id` and `label`.
+- `entries`, when present, is an array of recent display entries with
+  `id`, `role`, optional `title` and `text`. Roles are `user`, `assistant`,
+  `tool`, `diff` and `notice`. Limit the entries to 200 and 384 KiB total.
+  Omit `entries` when unchanged or empty.
+
+Do not retry requests. Replay never triggers actions or grants permission.
+Face ID approvals use OSC 7502 separately. A conversation answer is not
+an approval signature.
 
 ## Shell commands
 

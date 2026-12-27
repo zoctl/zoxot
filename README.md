@@ -16,7 +16,8 @@ The script checks the release's signature, installs into `~/.local/bin` without 
 
 - [Install](docs/install.md): what the script does, updates, macOS Local Network privacy
 - [Using zoxot](docs/usage.md): pairing, sessions, finding and waking computers, coding agents' sessions
-- [Status and approvals](docs/status.md): the terminal sequences zoxot reads, and Face ID approvals (OSC 7502)
+- [Status and approvals](docs/status.md): the terminal sequences zoxot reads, Face ID approvals (OSC 7502) and conversations (OSC 7503)
+- [Push alerts](docs/push.md): optional self-hosted notifications through Apple
 - [Security](docs/security.md), and [reporting a problem](SECURITY.md)
 - [Releasing](docs/releasing.md)
 

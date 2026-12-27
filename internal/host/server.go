@@ -46,6 +46,8 @@ type Server struct {
 	// picture), whose path goes into the session.
 	Files string
 
+	push *pushRegistry
+
 	// resumeMu makes looking for the terminal session that continues an
 	// agent's session, and starting one, a single step: two taps (or two
 	// devices) resuming at once started it twice.
@@ -70,6 +72,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/hello", s.hello)
 	mux.HandleFunc("POST /v1/login", s.login)
 	mux.Handle("POST /v1/rekey", s.authed(s.rekey))
+	mux.Handle("POST /v1/push", s.authed(s.subscribePush))
 	mux.Handle("GET /v1/info", s.authed(s.info))
 	mux.Handle("GET /v1/agents/sessions", s.authed(s.agentSessions))
 	mux.Handle("GET /v1/agents/search", s.authed(s.agentSearch))
