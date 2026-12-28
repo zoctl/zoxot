@@ -2,6 +2,7 @@ package host
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -39,6 +40,48 @@ func fakeLister(t *testing.T, home string, list ...AgentSession) (*Agents, *list
 	l := &lister{exe: exe, list: list}
 	a.Listers = map[string]Lister{"other": l}
 	return a, l
+}
+
+func TestOpenSessionsIncludeOlderListings(t *testing.T) {
+	h := newHarness(t)
+	key, pub := newKey(t)
+	var paired struct{ Device string }
+	h.do("POST", "/v1/pair", map[string]string{"name": "Phone", "key": pub, "proof": ""}, &paired)
+	h.login(key, paired.Device)
+	var rows []AgentSession
+	now := time.Now()
+	for i := 0; i <= agentListEach; i++ {
+		rows = append(rows, AgentSession{ID: fmt.Sprintf("%08x", i), Updated: now.Add(-time.Duration(i) * time.Hour), Open: i == 0 || i == agentListEach})
+	}
+	rows[0].Preview, rows[0].Terminal = "Open\n  elsewhere", "bogus"
+	rows = append(rows, AgentSession{ID: "../invalid", Open: true})
+	h.server.Agents, _ = fakeLister(t, h.server.Home, rows...)
+	var list struct {
+		Sessions []AgentSession
+		HasOlder bool
+	}
+	if c := h.do("GET", "/v1/agents/sessions?open=1", nil, &list); c != 200 || list.HasOlder || len(list.Sessions) != 2 {
+		t.Fatalf("open sessions: %d %+v", c, list)
+	}
+	first := list.Sessions[0]
+	if first.ID != rows[0].ID || first.Agent != "other" || first.Terminal != "" || first.Preview != "Open elsewhere" || list.Sessions[1].ID != rows[agentListEach].ID {
+		t.Fatalf("open sessions: %+v", list)
+	}
+	if !h.server.Agents.listed.IsZero() {
+		t.Fatal("open sessions loaded saved history")
+	}
+	if c := h.do("GET", "/v1/agents/sessions", nil, &list); c != 200 || !list.HasOlder {
+		t.Fatalf("recent sessions: %d, hasOlder %v", c, list.HasOlder)
+	}
+	var recent int
+	for _, s := range list.Sessions {
+		if s.Agent == "other" {
+			recent++
+		}
+	}
+	if recent != agentListEach {
+		t.Fatalf("got %d recent listings, want %d", recent, agentListEach)
+	}
 }
 
 func TestListerSessionsResume(t *testing.T) {

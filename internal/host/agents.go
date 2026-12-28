@@ -228,16 +228,9 @@ func (a *Agents) Sessions(ctx context.Context) ([]AgentSession, map[string]strin
 			}
 			count := 0
 			for _, s := range r.list {
-				// The folder goes back in every listing and is where a
-				// resume starts, as for the agents read from files.
-				if !agentIDFormat.MatchString(s.ID) {
+				if !s.prepareListing(agent) {
 					continue
 				}
-				if !shownDir(s.Dir) {
-					s.Dir = ""
-				}
-				s.Agent, s.Terminal = agent, ""
-				s.Preview = clip(strings.Join(strings.Fields(s.Preview), " "), agentPreview)
 				if count < agentListEach {
 					list = append(list, s)
 				} else {
@@ -646,16 +639,62 @@ func ShellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
+// The folder goes back in every listing and is where a resume starts.
+// Only the server can link a listing to a running terminal.
+func (s *AgentSession) prepareListing(agent string) bool {
+	if !agentIDFormat.MatchString(s.ID) {
+		return false
+	}
+	if !shownDir(s.Dir) {
+		s.Dir = ""
+	}
+	s.Agent, s.Terminal = agent, ""
+	s.Preview = clip(strings.Join(strings.Fields(s.Preview), " "), agentPreview)
+	return true
+}
+
+// Only a Lister reports open sessions. Ask it before paging: an idle
+// session can be older than the recent list. Never scan saved files for
+// the overview or alter the cache used for search and paging.
+func (a *Agents) openSessions(ctx context.Context) ([]AgentSession, map[string]string) {
+	var open []AgentSession
+	errs := map[string]string{}
+	for agent, l := range a.Listers {
+		if l.Path() == "" {
+			continue
+		}
+		list, err := l.Sessions(ctx)
+		if err != nil {
+			errs[agent] = err.Error()
+		}
+		for _, s := range list {
+			if s.Open && s.prepareListing(agent) {
+				open = append(open, s)
+			}
+		}
+	}
+	slices.SortStableFunc(open, func(x, y AgentSession) int { return y.Updated.Compare(x.Updated) })
+	return open, errs
+}
+
 func (s *Server) agentSessions(w http.ResponseWriter, r *http.Request) {
 	installed := s.Agents.Installed()
 	if len(installed) == 0 {
 		writeError(w, http.StatusNotFound, errNoAgents)
 		return
 	}
-	list, errs := s.Agents.Sessions(r.Context())
-	s.Agents.listMu.Lock()
-	hasOlder := len(s.Agents.older) > 0
-	s.Agents.listMu.Unlock()
+	a := s.Agents
+	var list []AgentSession
+	var errs map[string]string
+	var hasOlder bool
+	if r.URL.Query().Get("open") == "1" {
+		list, errs = a.openSessions(r.Context())
+	} else {
+		list, errs = a.Sessions(r.Context())
+		a.listMu.Lock()
+		hasOlder = len(a.older) > 0
+		a.listMu.Unlock()
+	}
 	terms := s.Sessions.Brief()
 	out := make([]AgentSession, len(list))
 	for i, a := range list {

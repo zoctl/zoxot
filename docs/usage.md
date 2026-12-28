@@ -53,6 +53,8 @@ The recent list shows up to 100 sessions per agent. It reads only the start and 
 
 When `GET /v1/agents/sessions` reports `hasOlder`, add `older=0` to the search to start paging through older sessions. Leave `q` blank to browse. Each page checks up to 40 older files or listings. The response contains `older` (matching sessions) and `next` (the next offset to pass as `older`, or null at the end). Even an empty page may have a successor. Older prompts are read on demand and discarded after the search. Agents that provide their own listings are searched by name and folder.
 
+`GET /v1/agents/sessions?open=1` returns only sessions an agent reports as open, including ones older than the recent list. Only custom builds with a `Lister` that reports `open` can return such rows. A recently changed file alone is not evidence of a running session. Older servers ignore the parameter, so clients should still check `open` and may only see recent sessions.
+
 Continuing one starts it in a session in its folder, or opens the session already running it.
 
 ## Pictures and files
