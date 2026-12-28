@@ -267,6 +267,30 @@ func TestNewer(t *testing.T) {
 	}
 }
 
+func TestExtraBuildReportsOnlyManualUpdates(t *testing.T) {
+	hits := 0
+	srv := site(release(t, "1.4.10", nil), &hits)
+	defer srv.Close()
+	h := newHarness(t)
+	h.pairAndLogin()
+	for _, tc := range []struct{ current, want string }{
+		{"1.4.9-extra", "1.4.10"}, {"1.4.10-extra", ""}, {"1.4.11-extra", ""}, {"1.4.9-dirty-extra", ""},
+	} {
+		h.server.Version = tc.current
+		h.server.Updater = &Updater{Releases: srv.URL, Current: tc.current}
+		var info struct{ Update, ManualUpdate string }
+		if code := h.do("GET", "/v1/info?check=1", nil, &info); code != http.StatusOK || info.Update != "" || info.ManualUpdate != tc.want {
+			t.Fatalf("%s: info %d %+v", tc.current, code, info)
+		}
+		if code := h.do("POST", "/v1/update", nil, nil); code != http.StatusNotImplemented {
+			t.Fatalf("%s: update status %d", tc.current, code)
+		}
+	}
+	if hits != 3 {
+		t.Errorf("%d requests, want one version check per clean build", hits)
+	}
+}
+
 func TestUpdateEndpointRestarts(t *testing.T) {
 	files := release(t, "1.0.20", []byte("new zoxot"))
 	srv := site(files, nil)

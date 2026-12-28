@@ -43,7 +43,9 @@ A paired device can have the server update itself. It checks the newest release'
 2. downloads the archive and checks it against the sums
 3. renames the new binary over its own and execs it
 
-Nothing is installed when a check fails. `ZOXOT_RELEASES` points the check at another site laid out like GitHub's releases, and `ZOXOT_RELEASES=off` turns it off. A build that isn't a release never updates, and nor does one built with `EXTRA` (its version ends in `-extra`), which a release would replace without them.
+Nothing is installed when a check fails. `ZOXOT_RELEASES` points the check at another site laid out like GitHub's releases, and `ZOXOT_RELEASES=off` turns it off. Only a plain release can update itself.
+
+A clean build with `EXTRA` (`x.y.z-extra`) checks for newer releases too. `/v1/info` reports one as `manualUpdate` instead of `update`. Rebuild with the same extras and restart the server. `POST /v1/update` refuses to replace it with a release that lacks them. Dirty builds skip the check.
 
 ## macOS Local Network privacy
 

@@ -79,11 +79,15 @@ const (
 	updateRecheck    = time.Minute
 )
 
-// Available is the newer version on offer, or "" when there's none, this
-// build isn't a release, or the site couldn't be reached. now asks the site
+// Available checks for a newer release. An -extra build can report one
+// but must be rebuilt, not replaced by the public binary. now asks the site
 // again unless it was asked in the last minute: someone pulled the list.
 func (u *Updater) Available(ctx context.Context, now bool) string {
-	if u == nil || !isRelease(u.Current) {
+	if u == nil {
+		return ""
+	}
+	current := strings.TrimSuffix(u.Current, "-extra")
+	if !isRelease(current) {
 		return ""
 	}
 	u.mu.Lock()
@@ -112,7 +116,7 @@ func (u *Updater) Available(ctx context.Context, now bool) string {
 		latest = u.latest
 		u.mu.Unlock()
 	}
-	if newer(latest, u.Current) {
+	if newer(latest, current) {
 		return latest
 	}
 	return ""
@@ -123,6 +127,9 @@ var errUpdating = errors.New("an update is already under way")
 // Install downloads, checks and puts the newest release in place of Exe,
 // and returns its version. It doesn't restart; Restart does.
 func (u *Updater) Install(ctx context.Context) (string, error) {
+	if !isRelease(u.Current) {
+		return "", errors.New("this build must be updated from source")
+	}
 	u.mu.Lock()
 	if u.updating {
 		u.mu.Unlock()

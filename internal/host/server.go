@@ -264,7 +264,16 @@ func (s *Server) info(w http.ResponseWriter, r *http.Request) {
 		// Update is a newer release the app can install with POST /v1/update;
 		// ?check=1 asks the release site again (a pull on the list).
 		Update string `json:"update,omitempty"`
-	}{Host: host, Version: s.Version, Home: s.Home, Agents: s.Agents.Installed(), Update: s.Updater.Available(r.Context(), r.URL.Query().Get("check") == "1")}
+		// Older clients treat any Update as installable.
+		ManualUpdate string `json:"manualUpdate,omitempty"`
+	}{Host: host, Version: s.Version, Home: s.Home, Agents: s.Agents.Installed()}
+	if v := s.Updater.Available(r.Context(), r.URL.Query().Get("check") == "1"); v != "" {
+		if isRelease(s.Updater.Current) {
+			info.Update = v
+		} else {
+			info.ManualUpdate = v
+		}
+	}
 	if s.Addrs != nil {
 		info.Addrs = s.Addrs()
 	}
@@ -810,7 +819,7 @@ func (b *backlog) take(n int, done <-chan struct{}) ([]byte, bool, error) {
 // starts it in place of this server. Sessions keep running; devices
 // reconnect when it's back.
 func (s *Server) update(w http.ResponseWriter, r *http.Request) {
-	if s.Updater == nil {
+	if s.Updater == nil || !isRelease(s.Updater.Current) {
 		writeError(w, http.StatusNotImplemented, errors.New("this zoxot can't update itself"))
 		return
 	}
