@@ -18,7 +18,7 @@ The script checks the release's signature, installs into `~/.local/bin` without 
 - [Using zoxot](docs/usage.md): pairing, sessions, finding and waking computers, coding agents' sessions
 - [Status and approvals](docs/status.md): the terminal sequences zoxot reads, Face ID approvals (OSC 7502) and conversations (OSC 7503)
 - [Push alerts](docs/push.md): optional self-hosted notifications through Apple
-- [Security](docs/security.md), and [reporting a problem](SECURITY.md)
+- [Security model](docs/security.md)
 - [Releasing](docs/releasing.md)
 
 ## Build
@@ -30,8 +30,12 @@ make test    # gofmt, go vet, the installer's syntax and the Go tests
 
 Go 1.26.
 
+## Security
+
+[Report a vulnerability privately](SECURITY.md).
+
 ## License
 
-Apache License 2.0 (`LICENSE`), Copyright 2026 Zoxobit LLC. `NOTICE` lists
+Apache License 2.0 ([LICENSE](LICENSE)), Copyright 2026 Zoxobit LLC. [NOTICE](NOTICE) lists
 what's included from others. Contributions are welcome, under the same
 license (its section 5).
